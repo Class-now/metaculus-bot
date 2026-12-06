@@ -8,6 +8,8 @@ from decimal import Decimal
 from typing import Any, Iterable
 from urllib.request import Request, urlopen
 
+from bot_helpers import has_forecast_history
+
 MARKET_PULSE_TOURNAMENT_ID = "market-pulse-26q4"
 MIN_OPENROUTER_CREDIT = Decimal("1.50")
 
@@ -45,14 +47,6 @@ def select_market_pulse_questions(
         if not timedelta(0) < time_left <= FORECAST_WINDOW:
             continue
 
-        # The SDK defaults already_forecasted to False if the API omits history.
-        forecast_info = question.api_json["question"].get("my_forecasts")
-        if not isinstance(forecast_info, dict) or not isinstance(
-            forecast_info.get("history"), list
-        ):
-            raise RuntimeError(
-                f"Metaculus forecast history unavailable for question {question.id_of_question}"
-            )
-        if not forecast_info["history"]:
+        if not has_forecast_history(question):
             selected.append(question)
     return sorted(selected, key=lambda q: _as_utc(q.close_time))

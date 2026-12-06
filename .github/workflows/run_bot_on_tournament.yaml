@@ -3,7 +3,7 @@ name: Forecast on new AI tournament questions
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 * * * *" # hourly: FutureEval opens only a few questions a day, and LLM calls use the Claude subscription
+    - cron: "17 * * * *"
 
 # Add concurrency group to prevent parallel runs
 concurrency:
@@ -15,6 +15,8 @@ concurrency:
 jobs:
   forecast_job:
     runs-on: ubuntu-latest # determines the machine that will run the job - keep as is
+    env:
+      LLM_BACKEND: ${{ secrets.FUTUREEVAL_CLAUDE_CODE_OAUTH_TOKEN != '' && 'claude_cli' || 'openrouter' }}
     steps: # sets up the steps that will be run in order
       # setup repository with all necessary dependencies - keep as is
       - name: Check out repository
@@ -37,25 +39,37 @@ jobs:
       #     key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
       - name: Install dependencies
         run: poetry install --no-interaction --no-root
-      # LLM calls go through Claude Code with the owner's Claude subscription
-      # (CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`), not OpenRouter.
+      # Prefer an active tournament token from `claude setup-token` when configured.
       - uses: actions/setup-node@v4
+        if: env.LLM_BACKEND == 'claude_cli'
         with:
           node-version: "22"
       - name: Install Claude Code
+        if: env.LLM_BACKEND == 'claude_cli'
         run: npm install -g @anthropic-ai/claude-code && claude --version
       - name: Check Claude Code login
-        run: echo "Reply with OK" | claude -p --tools "" --model haiku
+        if: env.LLM_BACKEND == 'claude_cli'
+        run: echo "Reply with OK" | claude -p --tools "" --model haiku --setting-sources "" --no-session-persistence
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.FUTUREEVAL_CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: Check OpenRouter authentication
+        if: env.LLM_BACKEND == 'openrouter'
+        run: |
+          poetry run python - <<'PY'
+          from market_pulse import openrouter_available_credit
+
+          credit = openrouter_available_credit()
+          print(f"OpenRouter authenticated; available credit: {credit:.2f} USD")
+          PY
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       - name: Run bot
         run: |
           poetry run python main.py --mode tournament
         # this reads the environment variables from the github repository.
         # Store under Settings --> Secrets and variables --> Actions
         env:
-          LLM_BACKEND: claude_cli
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.FUTUREEVAL_CLAUDE_CODE_OAUTH_TOKEN }}
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }} # replace this with the name of the variable under which you stored your own Metaculus token
           PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
           EXA_API_KEY: ${{ secrets.EXA_API_KEY }}

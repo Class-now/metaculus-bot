@@ -16,6 +16,7 @@ from market_pulse import (
 )
 from bot_helpers import (
     check_environment,
+    has_forecast_history,
     print_run_summary_banner,
     print_startup_banner,
     silence_noisy_dependencies,
@@ -722,6 +723,17 @@ def build_llms() -> dict:
     }
 
 
+def require_openrouter_credit() -> None:
+    if os.getenv("LLM_BACKEND") != "openrouter":
+        return
+    available_credit = openrouter_available_credit()
+    if available_credit < MIN_OPENROUTER_CREDIT:
+        raise SystemExit(
+            f"OpenRouter credit is {available_credit:.2f} USD "
+            f"(minimum {MIN_OPENROUTER_CREDIT:.2f} USD); skipping forecasts"
+        )
+
+
 if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO,
@@ -774,17 +786,31 @@ if __name__ == "__main__":
     # summary printers below.
     client = MetaculusClient()
     if run_mode == "tournament":
-        seasonal_tournament_reports = asyncio.run(
-            template_bot.forecast_on_tournament(
-                client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
+        forecast_reports = []
+        for name, tournament_id in (
+            ("FutureEval", client.CURRENT_AI_COMPETITION_ID),
+            ("MiniBench", client.CURRENT_MINIBENCH_ID),
+        ):
+            open_questions = client.get_all_open_questions_from_tournament(tournament_id)
+            selected_questions = [
+                question for question in open_questions if not has_forecast_history(question)
+            ]
+            logger.info(
+                "%s: %s of %s open questions selected; question IDs: %s",
+                name,
+                len(selected_questions),
+                len(open_questions),
+                [question.id_of_question for question in selected_questions],
             )
-        )
-        minibench_reports = asyncio.run(
-            template_bot.forecast_on_tournament(
-                client.CURRENT_MINIBENCH_ID, return_exceptions=True
-            )
-        )
-        forecast_reports = seasonal_tournament_reports + minibench_reports
+            if selected_questions:
+                require_openrouter_credit()
+                forecast_reports.extend(
+                    asyncio.run(
+                        template_bot.forecast_questions(
+                            selected_questions, return_exceptions=True
+                        )
+                    )
+                )
     elif run_mode == "metaculus_cup":
         # The Metaculus Cup may be uninitialized near the start of a season
         # (Jan/May/Sep). MetaculusClient.ACX_2025_TOURNAMENT = 32564 and
@@ -811,13 +837,8 @@ if __name__ == "__main__":
             "Market Pulse selected question IDs: %s",
             [question.id_of_question for question in selected_questions],
         )
-        if selected_questions and os.getenv("LLM_BACKEND") == "openrouter":
-            available_credit = openrouter_available_credit()
-            if available_credit < MIN_OPENROUTER_CREDIT:
-                raise SystemExit(
-                    f"OpenRouter credit is {available_credit:.2f} USD "
-                    f"(minimum {MIN_OPENROUTER_CREDIT:.2f} USD); skipping forecasts"
-                )
+        if selected_questions:
+            require_openrouter_credit()
         forecast_reports = asyncio.run(
             template_bot.forecast_questions(
                 selected_questions, return_exceptions=True
@@ -840,7 +861,7 @@ if __name__ == "__main__":
         will_publish=publish_to_metaculus,
         tournament_url=TOURNAMENT_URLS.get(run_mode),
     )
-    if run_mode == "market_pulse" and any(
+    if run_mode in {"tournament", "market_pulse"} and any(
         isinstance(report, BaseException) for report in forecast_reports
     ):
         raise SystemExit(1)

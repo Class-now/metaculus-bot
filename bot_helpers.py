@@ -31,6 +31,18 @@ def _is_real_env(name: str) -> bool:
     return bool(val and val.strip() and val.strip() not in _PLACEHOLDER_ENV_VALUES)
 
 
+def has_forecast_history(question: Any) -> bool:
+    # The SDK defaults already_forecasted to False if the API omits history.
+    forecast_info = question.api_json["question"].get("my_forecasts")
+    if not isinstance(forecast_info, dict) or not isinstance(
+        forecast_info.get("history"), list
+    ):
+        raise RuntimeError(
+            f"Metaculus forecast history unavailable for question {question.id_of_question}"
+        )
+    return bool(forecast_info["history"])
+
+
 def silence_noisy_dependencies() -> None:
     """
     Quiet warnings from transitive deps that fire on import and confuse new
