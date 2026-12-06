@@ -8,7 +8,12 @@ from typing import Literal
 import dotenv
 
 # Runtime helpers (env validation, banners, dependency-warning suppression).
-from market_pulse import MARKET_PULSE_TOURNAMENT_ID, select_market_pulse_questions
+from market_pulse import (
+    MARKET_PULSE_TOURNAMENT_ID,
+    MIN_OPENROUTER_CREDIT,
+    openrouter_available_credit,
+    select_market_pulse_questions,
+)
 from bot_helpers import (
     check_environment,
     print_run_summary_banner,
@@ -794,7 +799,6 @@ if __name__ == "__main__":
     elif run_mode == "market_pulse":
         # Spot scoring: only the forecast standing at each question's close
         # counts, so forecast each question once, shortly before it closes.
-        template_bot.skip_previously_forecasted_questions = False
         open_questions = client.get_all_open_questions_from_tournament(
             MARKET_PULSE_TOURNAMENT_ID
         )
@@ -803,6 +807,17 @@ if __name__ == "__main__":
             f"Market Pulse: {len(selected_questions)} of {len(open_questions)} "
             "open questions selected"
         )
+        logger.info(
+            "Market Pulse selected question IDs: %s",
+            [question.id_of_question for question in selected_questions],
+        )
+        if selected_questions and os.getenv("LLM_BACKEND") == "openrouter":
+            available_credit = openrouter_available_credit()
+            if available_credit < MIN_OPENROUTER_CREDIT:
+                raise SystemExit(
+                    f"OpenRouter credit is {available_credit:.2f} USD "
+                    f"(minimum {MIN_OPENROUTER_CREDIT:.2f} USD); skipping forecasts"
+                )
         forecast_reports = asyncio.run(
             template_bot.forecast_questions(
                 selected_questions, return_exceptions=True
@@ -825,3 +840,7 @@ if __name__ == "__main__":
         will_publish=publish_to_metaculus,
         tournament_url=TOURNAMENT_URLS.get(run_mode),
     )
+    if run_mode == "market_pulse" and any(
+        isinstance(report, BaseException) for report in forecast_reports
+    ):
+        raise SystemExit(1)

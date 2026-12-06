@@ -9,7 +9,8 @@ NOW = datetime(2026, 11, 10, tzinfo=timezone.utc)
 
 def question(forecasted=False, close_in_hours=None):
     return SimpleNamespace(
-        already_forecasted=forecasted,
+        id_of_question=123,
+        api_json={"question": {"my_forecasts": {"history": [{}] if forecasted else []}}},
         close_time=None
         if close_in_hours is None
         else NOW + timedelta(hours=close_in_hours),
@@ -34,6 +35,12 @@ class SelectTest(unittest.TestCase):
 
     def test_missing_close_time_is_skipped(self):
         self.assertFalse(self.selected(question()))
+
+    def test_missing_history_for_an_eligible_question_stops_selection(self):
+        q = question(close_in_hours=20)
+        q.api_json = {"question": {}}
+        with self.assertRaisesRegex(RuntimeError, "forecast history unavailable"):
+            select_market_pulse_questions([q], now=NOW)
 
     def test_naive_close_time_is_treated_as_utc(self):
         q = question(close_in_hours=20)
