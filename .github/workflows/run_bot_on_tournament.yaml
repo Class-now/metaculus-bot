@@ -3,7 +3,7 @@ name: Forecast on new AI tournament questions
 on:
   workflow_dispatch:
   schedule:
-    - cron: "07 * * * *"
+    - cron: "47 * * * *"
 
 # Add concurrency group to prevent parallel runs
 concurrency:
